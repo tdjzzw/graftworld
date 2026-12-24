@@ -1,0 +1,1406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>GRAFTWORLD · Every tree you graft fruits on another island</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111929}
+body{display:grid;place-items:center}
+canvas{display:block;width:min(100vw,177.7778vh);height:auto;aspect-ratio:16/9;touch-action:none}
+#status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720" aria-label="GRAFTWORLD orchard archipelago"></canvas>
+<div id="status" role="status" aria-live="polite"></div>
+<script>
+(() => {
+  const W = 1280, H = 720;
+  const sites = [
+    [644,425,146,71,'Crownroot',0], [342,335,97,47,'Brasswake',1],
+    [870,307,99,46,'Vesper Kiln',2], [1002,442,114,53,'Lantern Quay',3],
+    [382,522,115,50,'Saffron Steps',4], [747,559,102,47,'Low Lantern',5],
+    [587,258,71,33,'Moth Abbey',6], [1053,342,67,32,'Heron Reach',7],
+    [186,412,76,36,'Glassfen',5], [261,253,62,28,'Bell Cairn',3],
+    [459,226,58,26,'Rosebank',2], [728,229,59,27,'Needlewick',1],
+    [1141,394,62,30,'Cinderwatch',2], [929,528,63,29,'Driftmarket',3],
+    [502,591,68,32,'Mallowcap',6], [231,580,55,27,'Wren Fold',0],
+    [119,499,49,22,'Saltglass',7], [1107,553,61,26,'Marrow Bar',1],
+    [142,295,50,22,'Flax Haven',4], [949,233,46,20,'Pale Orchard',6],
+    [366,190,42,18,'Tern Shelf',7], [794,177,42,18,'Foxfire',4],
+    [166,204,40,17,'Nacre Point',3], [691,177,33,15,'Red Shoal',2]
+  ].map(([x,y,rx,ry,name,biome], id) => ({id,x,y,rx,ry,name,biome, native:id%18, shelter:0.82+(id%7)*0.065}));
+  const biomes = [
+    ['#31534c','#687b53','#ceb96c','#f3c77f','crown orchard'],
+    ['#3d5053','#818059','#b8a66e','#e3a654','brass cliffs'],
+    ['#514753','#827065','#ca9e74','#e98b74','ochre kiln'],
+    ['#304952','#59746a','#b5bd8c','#f6d68c','harbor village'],
+    ['#3a5550','#898254','#c2bb76','#f4c375','terraced orchard'],
+    ['#33545d','#698983','#abc9a2','#a6d9a7','tidal grove'],
+    ['#50465d','#896c78','#bca285','#f4aeb0','flowering heath'],
+    ['#3d5363','#75857e','#aed1af','#8ae4ca','salt grass']
+  ];
+  function rng(seed) {
+    return () => {
+      seed = (Math.imul(seed, 1664525)+1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+  }
+  for(const s of sites) {
+    const random=rng(s.id*2259+124);
+    s.profile=Array.from({length:44},(_,i)=>0.94+Math.sin(i*0.81+s.id)*.08+Math.sin(i*.34+s.id*2)*.09+random()*.11);
+  }
+  const anchor = s => ({x:s.x+(s.id===0?0:-s.rx*.10),y:s.y-s.ry*.15});
+  function surface(s,x,y) {
+    const ax=(x-s.x)/s.rx, ay=(y-s.y)/s.ry;
+    const a=(Math.atan2(ay,ax)+Math.PI*2)%(Math.PI*2);
+    return Math.hypot(ax,ay)<s.profile[Math.round(a/(Math.PI*2)*44)%44]*.91;
+  }
+  function curve(a,b,t) {
+    const p=anchor(sites[a]), q=anchor(sites[b]);
+    const dx=q.x-p.x, dy=q.y-p.y;
+    const bow=Math.min(74,Math.hypot(dx,dy)*.29);
+    return {x:p.x+dx*t+Math.sin(Math.PI*t)*dy*.10,y:p.y+dy*t+Math.sin(Math.PI*t)*bow};
+  }
+  function closest(x,y,radius=Infinity) {
+    let best=Infinity, result=null;
+    for(const s of sites) {
+      const p=anchor(s);
+      const d=Math.hypot(x-p.x,y-p.y);
+      if(d<best&&d<=radius){best=d;result=s;}
+    }
+    return result;
+  }
+  globalThis.World={W,H,sites,biomes,rng,anchor,surface,curve,closest};
+})();
+
+(() => {
+  // Fruit, seasonal yield, disease resistance, preferred season (zero-based), blossom.
+  const species=[
+    ['Moonpear',5,.12,2,'#ffd79e'],['Brass Apple',4,.27,5,'#ffba76'],
+    ['Ember Fig',5,.07,7,'#e8978b'],['Lantern Plum',6,.09,4,'#f6a2ab'],
+    ['Saffron Quince',4,.28,3,'#eaca73'],['Salt Cherry',4,.37,0,'#ed999f'],
+    ['Abbey Medlar',5,.18,10,'#daba9f'],['Heron Lime',5,.31,8,'#abdd9e'],
+    ['Glassberry',6,.11,6,'#a8efda'],['Bell Peach',5,.22,1,'#ffb9a2'],
+    ['Rose Guava',5,.21,5,'#f7a6ac'],['Needle Citron',4,.39,9,'#cddd88'],
+    ['Cinder Apricot',6,.10,7,'#ef976c'],['Drift Damson',4,.29,8,'#d4ace1'],
+    ['Mallow Sloe',4,.33,11,'#bca7dd'],['Wren Loquat',5,.13,4,'#f6c286'],
+    ['Saltglass Olive',3,.47,0,'#a7bc88'],['Marrow Mulberry',6,.08,9,'#cd87aa']
+  ].map(([name,yieldBase,resistance,peak,color])=>({name,yieldBase,resistance,peak,color}));
+
+  // Independent recipe axes. Every technique fits every scion.
+  const cuts=[
+    ['Whip',0,.04,1],['Cleft',2,.14,2],['Bark',1,.02,2],
+    ['Saddle',0,.00,0],['Bridge',2,.20,1],['Inlay',1,.08,0]
+  ];
+  const bindings=[
+    ['Linen',0,.00,0],['Copper',1,.08,1],['Kelp',-1,-.09,0],
+    ['Wax',0,-.16,2],['Rush',2,.16,0],['Wool',-1,-.12,-1]
+  ];
+  const grafts=cuts.flatMap(([cut,cy,cr,ct])=>bindings.map(([wrap,wy,wr,wt])=>({
+    name:cut+' / '+wrap,yieldBonus:cy+wy,permeability:1+cr+wr,delay:Math.max(1,2+ct+wt)
+  })));
+
+  // The moon changes yield and blight velocity for every live root.
+  const seasons=[
+    ['Saltwake',0,.74],['Kite Rain',1,.86],['Tide Bloom',2,1.03],['Gold Pollen',2,1.10],
+    ['High Canopy',1,1.32],['Honey Wind',2,1.36],['Bluewater',0,1.23],['Red Rot',1,1.54],
+    ['Torchfall',1,1.15],['Moon Pick',2,.96],['Ash Harvest',0,.88],['Still Salt',-1,.69]
+  ].map(([name,yieldBonus,spread])=>({name,yieldBonus,spread}));
+
+  // Each treatment has a different mixture of persistent resistance, cleaning and yield cost.
+  const tools=[
+    ['Copper knife',.14,.10,0],['Salt wash',.30,.13,1],['Reed splint',.08,.28,0],
+    ['Resin seal',.10,.43,2],['Chalk dust',.18,.18,0],['Charcoal wrap',.24,.33,1],
+    ['Frost wax',.14,.52,2],['Moth veil',.12,.30,0],['Rain shunt',.32,.17,1],
+    ['Tide brace',.06,.41,0],['Ash poultice',.38,.15,2],['Moon splint',.28,.38,1]
+  ].map(([name,clean,shield,cost])=>({name,clean,shield,cost}));
+
+  function orchard(island,speciesId,graftId,seasonId) {
+    const fruit=species[speciesId],graft=grafts[graftId],season=seasons[seasonId];
+    const peakDistance=Math.abs(seasonId-fruit.peak);
+    const inSeason=Math.min(peakDistance,12-peakDistance)<=1?2:0;
+    const microclimate=(World.sites[island].biome+speciesId+graftId+seasonId)%4;
+    return {
+      yieldBase:Math.max(2,fruit.yieldBase+graft.yieldBonus+season.yieldBonus+inSeason+(microclimate===0?1:0)),
+      spread:graft.permeability*season.spread*World.sites[island].shelter*(1-fruit.resistance)*(1+microclimate*.06),
+      delay:graft.delay,
+      color:fruit.color
+    };
+  }
+  const dimensions=[World.sites.length,species.length,grafts.length,seasons.length];
+  globalThis.Orchards={species,grafts,seasons,tools,orchard,dimensions,total:dimensions.reduce((n,k)=>n*k,1)};
+})();
+
+(() => {
+  // Name, scion species, fruit quantity, delivery island, payment in clean stock.
+  const orders=[
+    ['First basket',0,4,3,1],['Kiln breakfast',1,4,2,1],
+    ['Quince for the ferries',4,4,0,2],['Pilgrim’s preserve',6,5,6,1],
+    ['Supper at Glassfen',8,6,8,2],['The cinder feast',12,5,12,1],
+    ['Lantern supper',0,6,3,2],['Saltwake picnic',5,5,5,1],
+    ['A spoon of embers',2,6,19,1],['Needlewick bitters',11,5,11,2],
+    ['Peaches for the cairn',9,7,9,2],['Marshland cordial',7,6,16,1],
+    ['Bell and rose',10,6,10,2],['Wren Fold festival',15,7,15,2],
+    ['Still Salt tapenade',16,5,20,2],['Mulberry watch',17,9,21,3],
+    ['A quilt of plums',3,8,22,3],['Market damson jam',13,8,13,3],
+    ['Sloe for the keeper',14,8,14,3],['Crownroot’s second bell',0,9,0,3],
+    ['Three sails at dawn',1,7,23,3],['Lanterns in blossom',3,9,7,3],
+    ['Last kiln baking',2,10,17,3],['The archipelago table',4,11,18,4]
+  ].map(([name,species,count,dock,reward],id)=>({id,name,species,count,dock,reward}));
+  // Each strain weights strict graph-degree preference with a different tiebreak
+  // and changes the source dose, transit speed, and interval of the next strike.
+  const patterns=[
+    ['Crown Creep',.125,.38,4,1],['Rose Rust',.136,.34,5,4],['Ferry Soot',.147,.31,4,7],
+    ['Lacquer Mold',.153,.34,6,2],['Moon Mildew',.119,.40,5,9],['Copper Rot',.165,.30,4,5],
+    ['Lichen Wake',.130,.43,6,8],['Rind Black',.159,.35,5,11],['Brine Thread',.142,.33,4,14],
+    ['Low Violet',.123,.45,5,17],['Marsh Oath',.154,.37,5,20],['Wax Crack',.148,.39,4,23],
+    ['Red Lantern',.179,.32,5,3],['Night Spore',.157,.38,4,6],['False Bloom',.138,.42,6,10],
+    ['Ocher Seam',.164,.37,4,13],['Black Sap',.168,.36,5,16],['Orchard Pox',.183,.33,5,19],
+    ['Tern Canker',.171,.39,4,22],['Ash Lace',.147,.45,5,0],['Grove Grief',.182,.35,6,12],
+    ['Fruit Shadow',.173,.39,4,15],['Needleburn',.186,.33,5,18],['Last Root',.193,.42,4,21]
+  ].map(([name,speed,dose,interval,bias])=>({name,speed,dose,interval,bias}));
+  globalThis.Contracts={orders,patterns,chapterLength:3,seasonLength:12};
+})();
+
+(() => {
+  const {sites}=World;
+  const {species,grafts,seasons,tools,orchard}=Orchards;
+  const {orders,patterns,chapterLength,seasonLength}=Contracts;
+  const number=(n)=>String(n).padStart(2,'0');
+  const limit=(x,max=1)=>Math.max(0,Math.min(max,x));
+  function create() {
+    return {
+      turn:0,season:0,pattern:0,nextStrike:4,edges:[],infect:sites.map(()=>0),fruit:sites.map(()=>0),
+      bag:species.map(()=>0),visited:new Set([0]),order:0,harvest:0,pruned:0,peak:0,stock:2,
+      scion:null,recipe:0,tool:0,undo:null,turning:null,outcome:null,celebrated:0,
+      notice:'Start at Crownroot. Gather a Moonpear scion, then sail to another island.'
+    };
+  }
+  function degrees(state) {
+    const counts=sites.map(()=>0);
+    for(const e of state.edges){counts[e.a]++;counts[e.b]++;}
+    return counts;
+  }
+  function pressure(state) {
+    const hub=Math.max(...degrees(state));
+    const peak=Math.max(...state.infect);
+    const cargo=state.edges.reduce((total,e)=>total+e.strain,0);
+    return Math.round(limit(hub*6+peak*19+cargo*4+state.infect.filter(n=>n>.70).length*5,100));
+  }
+  function recalc(state) {
+    state.fruit.fill(0);
+    for(const e of state.edges){
+      const p=orchard(e.b,e.species,e.recipe,state.season);
+      const cap=Math.max(1,p.yieldBase+Math.floor((state.edges.filter(other=>other.b===e.b).length-1)/2)-e.yieldCost);
+      e.ripe=e.ready>state.turn||state.infect[e.b]>=.92?0:Math.max(0,Math.floor(cap*(1-state.infect[e.b]*.53))-e.picked);
+      state.fruit[e.b]+=e.ripe;
+    }
+    state.peak=Math.max(state.peak,pressure(state));
+  }
+  function advance(state) {
+    const cycle=patterns[state.pattern];
+    const graph=degrees(state);
+    const previous=[...state.infect];
+    state.turn++;
+    if(state.turn===state.nextStrike){
+      const eligible=sites.filter(s=>graph[s.id]>0);
+      eligible.sort((a,b)=>graph[b.id]-graph[a.id]||
+        (a.id-cycle.bias+sites.length)%sites.length-(b.id-cycle.bias+sites.length)%sites.length);
+      if(eligible.length){
+        const hub=eligible[0].id;
+        previous[hub]=limit(previous[hub]+cycle.dose+graph[hub]*.02);
+        state.turning={id:hub,degree:graph[hub],turn:state.turn};
+      }
+      state.nextStrike+=patterns[(state.pattern+1)%patterns.length].interval;
+      state.pattern=(state.pattern+1)%patterns.length;
+    }
+    for(const site of sites){
+      const id=site.id;
+      state.infect[id]=limit(previous[id]+(graph[id]>1&&previous[id]>.28?.019:-.029));
+    }
+    for(const e of state.edges){
+      const p=orchard(e.b,e.species,e.recipe,state.season);
+      if(e.strain<.08)e.from=previous[e.b]>previous[e.a]?e.b:e.a;
+      const to=e.from===e.a?e.b:e.a;
+      const source=previous[e.from];
+      if(source>.18){
+        e.strain=limit(e.strain+source*(.45+Math.max(graph[e.a],graph[e.b])*.18)*cycle.speed*p.spread*(1-e.shield));
+        if(e.strain>.38){
+          state.infect[to]=limit(state.infect[to]+(e.strain-.31)*cycle.speed*p.spread*(1-e.shield));
+        }
+      } else {
+        e.strain=limit(e.strain-.064);
+      }
+    }
+    const rot=state.infect.filter(level=>level>.72).length;
+    recalc(state);
+    if(rot>=4 || (rot>=2&&pressure(state)>=96)){
+      state.outcome='lose';
+      state.reason='The rot crossed too many joined orchards.';
+      return;
+    }
+    if(state.turn%seasonLength===0)settle(state);
+  }
+  function settle(state) {
+    if(state.order>=state.celebrated+chapterLength || state.order===orders.length){
+      state.outcome='win';
+      state.reason=state.order===orders.length?'Every island charter is fulfilled.':'The council renews your orchard charter.';
+    } else if(state.season===seasons.length-1){
+      state.outcome='lose';
+      state.reason='The last tide closed before the council’s deliveries.';
+    } else {
+      beginNext(state);
+    }
+  }
+  function beginNext(state) {
+    state.season=(state.season+1)%seasons.length;
+    for(const e of state.edges)e.picked=0;
+    recalc(state);
+  }
+  function continueRun(state){
+    state.celebrated=state.order;
+    state.outcome=null;
+    beginNext(state);
+    state.notice='The roots fruit again. Bring a new order to its dock.';
+  }
+  function fail(state,message){state.notice=message;return false;}
+  function atSite(state,site){
+    if(site===null||site===undefined)return fail(state,'Land near an island’s orchard first.');
+    state.visited.add(site);
+    return true;
+  }
+  function incident(state,site,other) {
+    const matches=state.edges.filter(e=>e.a===site||e.b===site);
+    if(other!==null&&other!==undefined)return matches.find(e=>e.a===other||e.b===other);
+    return matches.sort((a,b)=>b.strain-a.strain||b.ready-a.ready)[0];
+  }
+  function gather(state,site) {
+    if(!atSite(state,site))return false;
+    state.scion={source:site,species:sites[site].native};
+    state.notice=species[state.scion.species].name+' scion packed. Sail to a different orchard.';
+    return true;
+  }
+  function graft(state,site) {
+    if(!atSite(state,site))return false;
+    const {scion,recipe}=state;
+    if(!scion)return fail(state,'Gather a scion at the source island.');
+    const a=scion.source,b=site;
+    if(a===b)return fail(state,'Sail to a different island with this scion.');
+    if(incident(state,b,a))return fail(state,'These islands already share a root. Prune it to replace it.');
+    if(state.infect[b]>=.92)return fail(state,'This rootstock is sick. Treat its graft or choose another island.');
+    const result=orchard(b,scion.species,recipe,state.season);
+    const edge={a,b,species:scion.species,recipe,ready:state.turn+result.delay,strain:0,from:a,shield:0,yieldCost:0,picked:0,ripe:0};
+    state.edges.push(edge);
+    state.scion=null;
+    state.notice=species[edge.species].name+' grafted at '+sites[b].name+'. Ripe in '+result.delay+' field turns.';
+    state.flash={a,b};
+    return true;
+  }
+  function harvest(state,site) {
+    if(!atSite(state,site))return false;
+    const fruiting=state.edges.filter(e=>e.b===site&&e.ripe>0);
+    if(!fruiting.length)return fail(state,'No ripe fruit here. Check the atlas or wait one tide.');
+    let total=0;
+    for(const e of fruiting){total+=e.ripe;e.picked+=e.ripe;state.bag[e.species]+=e.ripe;}
+    state.harvest+=total;
+    state.notice='Picked '+total+' fruit at '+sites[site].name+'. The order board shows the delivery dock.';
+    return true;
+  }
+  function deliver(state,site) {
+    if(!atSite(state,site))return false;
+    const order=orders[state.order];
+    if(!order)return fail(state,'All 24 orders have been delivered.');
+    if(order.dock!==site)return fail(state,'Deliver this order at '+sites[order.dock].name+'.');
+    if(state.bag[order.species]<order.count)return fail(state,'Pick '+(order.count-state.bag[order.species])+' more '+species[order.species].name+'.');
+    state.bag[order.species]-=order.count;
+    state.stock+=order.reward;
+    state.order++;
+    state.notice=state.order>=state.celebrated+chapterLength?'Charter filled. The result comes at the season bell.':'Order delivered. Next contract posted.';
+    return true;
+  }
+  function prune(state,site,other) {
+    if(!atSite(state,site))return false;
+    const e=incident(state,site,other);
+    if(!e)return fail(state,'Choose an island linked to this orchard or clear the atlas selection.');
+    state.edges.splice(state.edges.indexOf(e),1);
+    state.pruned++;
+    state.notice='Root severed between '+sites[e.a].name+' and '+sites[e.b].name+'.';
+    return true;
+  }
+  function treat(state,site,other) {
+    if(!atSite(state,site))return false;
+    const e=incident(state,site,other);
+    if(!e)return fail(state,'Select an incident root to treat.');
+    if(state.stock<1)return fail(state,'Deliver another order to earn a treatment kit.');
+    const tool=tools[state.tool];
+    if(e.shield===tool.shield&&e.strain===0)return fail(state,'This root is already clean and has this treatment.');
+    e.shield=tool.shield;
+    e.strain=limit(e.strain-tool.clean);
+    e.yieldCost=tool.cost;
+    state.stock--;
+    for(const id of [e.a,e.b])state.infect[id]=limit(state.infect[id]-tool.clean*.48);
+    state.notice=tool.name+' applied. Root resistance '+Math.round(tool.shield*100)+'%.';
+    return true;
+  }
+  const actions={gather,graft,harvest,deliver,prune,treat,wait:s=>{s.notice='Tide advanced by one field turn.';return true;}};
+  function act(state,action,site=null,other=null){
+    if(state.outcome||!actions[action])return false;
+    const backup=structuredClone({...state,undo:null,flash:null});
+    state.flash=null;
+    if(!actions[action](state,site,other))return false;
+    state.undo=action==='prune'?backup:null;
+    advance(state);
+    return true;
+  }
+  function undo(state) {
+    if(!state.undo)return fail(state,'Undo is available immediately after pruning.');
+    const {visited,recipe,tool}=state;
+    Object.assign(state,state.undo,{undo:null,visited,recipe,tool});
+    state.notice='Pruning undone. The previous tide and root are restored.';
+    return true;
+  }
+  function hint(state,location) {
+    const order=orders[state.order];
+    if(!order)return 'All contracts delivered. Let the season bell ring.';
+    if(state.order>=state.celebrated+chapterLength)return 'Charter filled. Wait or work until the season bell.';
+    if(pressure(state)>49){
+      const hot=[...state.edges].sort((a,b)=>b.strain-a.strain)[0];
+      if(hot&&hot.strain>.22){
+        const target=hot.from===hot.a?hot.b:hot.a;
+        return 'Blight crossing toward '+sites[target].name+'. Prune that root.';
+      }
+    }
+    if(state.bag[order.species]>=order.count)return 'Deliver at '+sites[order.dock].name+'.';
+    if(state.scion?.species===order.species)return 'Sail with the scion, then graft at another island.';
+    const planted=state.edges.find(e=>e.species===order.species&&e.ripe>0)||state.edges.find(e=>e.species===order.species);
+    if(planted&&planted.ripe)return 'Pick ripe '+species[order.species].name+' at '+sites[planted.b].name+'.';
+    if(planted&&planted.ready>state.turn)return 'Wait a tide. Fruit ripens at '+sites[planted.b].name+'.';
+    const source=sites.find(s=>s.native===order.species);
+    if(source.id===location)return 'Gather the '+species[order.species].name+' scion here.';
+    return 'Gather a '+species[order.species].name+' scion at '+source.name+'.';
+  }
+  globalThis.Sim={create,act,undo,continueRun,pressure,recalc,hint,degrees,number};
+})();
+
+(() => {
+  const {W,H,sites,biomes,rng,anchor,surface,curve}=World;
+  const tau=Math.PI*2;
+  const make = () => Object.assign(document.createElement('canvas'),{width:W,height:H});
+  function path(ctx,points) {
+    ctx.beginPath();
+    ctx.moveTo(...points[0]);
+    for(const point of points.slice(1)) ctx.lineTo(...point);
+  }
+  function polygon(ctx,points,fill) {
+    path(ctx,points);ctx.closePath();ctx.fillStyle=fill;ctx.fill();
+  }
+  function ellipse(ctx,x,y,rx,ry,color,rotation=0) {
+    ctx.beginPath();ctx.ellipse(x,y,rx,ry,rotation,0,tau);ctx.fillStyle=color;ctx.fill();
+  }
+  function line(ctx,points,color,width) {
+    path(ctx,points);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+  }
+  function glow(ctx,x,y,rx,ry,color) {
+    ctx.save();ctx.translate(x,y);ctx.scale(rx,ry);
+    const gradient=ctx.createRadialGradient(0,0,0,0,0,1);
+    gradient.addColorStop(0,color);gradient.addColorStop(1,'transparent');
+    ellipse(ctx,0,0,1,1,gradient);ctx.restore();
+  }
+  function contour(ctx,s,scale=1,level=0) {
+    const pts=s.profile.map((p,i)=>{
+      const a=i/s.profile.length*tau;
+      return [s.x+Math.cos(a)*s.rx*p*scale,s.y+Math.sin(a)*s.ry*p*scale+level];
+    });
+    path(ctx,pts);ctx.closePath();
+  }
+  function ocean(ctx) {
+    const random=rng(1094);
+    const g=ctx.createLinearGradient(0,0,72,H);
+    for(const [at,c] of [[0,'#171d35'],[.13,'#414257'],[.225,'#a26769'],[.27,'#17808a'],[.47,'#165465'],[.75,'#103a4d'],[1,'#12263b']])g.addColorStop(at,c);
+    ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+    glow(ctx,546,148,615,144,'#f4a784b8');
+    glow(ctx,548,157,203,63,'#ffcd8cf5');
+    glow(ctx,558,282,462,148,'#74dfbe3b');
+    glow(ctx,810,523,540,206,'#87569237');
+    ellipse(ctx,552,155,65,20,'#f6c98c88');
+    ellipse(ctx,552,153,43,15,'#ffe0a4');
+    for(let ridge=0;ridge<3;ridge++) {
+      const pts=[];
+      for(let x=-20;x<=1300;x+=8) {
+        const peak=Math.pow(Math.max(0,Math.sin(x*.006+ridge*2)),2)*(71-ridge*11);
+        const y=179+ridge*6-peak-9*Math.sin(x*.024+ridge)-random()*(7-ridge);
+        pts.push([x,y]);
+      }
+      polygon(ctx,[...pts,[1300,190+ridge*5],[-20,190+ridge*5]],['#514353','#3b4657','#384f5b'][ridge]);
+      line(ctx,pts,['#e2998670','#be7d8452','#8d91946e'][ridge],1);
+    }
+    for(let i=0;i<70;i++){
+      const x=random()*W,y=189+random()*27;
+      const sat=16+random()*98;
+      line(ctx,[[x,y],[x+sat,y+(random()-.5)*1.5]],i%3?'#ffceaa28':'#ffe0aa70',.6+random()*1.5);
+    }
+    for(let i=0;i<8750;i++){
+      const y=178+random()*542,x=random()*W,depth=(y-177)/540;
+      const phase=Math.sin(x*.025+y*.069)+Math.sin(x*.009-y*.055);
+      const length=(2+random()*17)*(0.22+depth)*(1+Math.max(0,phase));
+      const lit=phase>0;
+      ctx.globalAlpha=(.018+random()*.18)*(lit?1:.9);
+      const warm=Math.abs(x-555)<(1.8-depth)*119 && random()<.56;
+      line(ctx,[[x,y],[x+length*.7,y-.7-depth],[x+length,y-.25]],lit?(warm?'#f9d596':'#9cdbc9'):'#080e25',.55+depth*1.35);
+    }
+    ctx.globalAlpha=1;
+    for(let i=0;i<13;i++){
+      const x=random()*W,y=207+random()*440;
+      glow(ctx,x,y,94+random()*187,14+random()*21,'#12152c24');
+    }
+    for(let j=0;j<7;j++){
+      const ax=54+j*198, y=239+(j%3)*126;
+      ctx.beginPath();ctx.moveTo(ax-110,y+51);ctx.bezierCurveTo(ax-14,y-40,ax+63,y+52,ax+157,y-8);
+      ctx.strokeStyle='#9ed4c859';ctx.setLineDash([2,8]);ctx.lineWidth=1.2;ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    for(let i=0;i<22;i++) {
+      const x=random()*W,y=94+random()*66;
+      glow(ctx,x,y,28+random()*142,2+random()*9,'#ffd9b330');
+    }
+  }
+  function smallTree(ctx,x,y,size,color,seed) {
+    const random=rng(seed);
+    ellipse(ctx,x+size*.45,y+size*.11,size*.97,size*.21,'#0b202462');
+    line(ctx,[[x,y],[x+size*.03,y-size*.85]],'#4b3738',Math.max(.5,size*.13));
+    for(let i=0;i<13;i++) {
+      const dx=(random()-.5)*size*1.36, dy=-size*(.49+random()*.75);
+      ellipse(ctx,x+dx,y+dy,size*(.13+random()*.27),size*(.12+random()*.16),i%4===0?color:i%3===0?'#688574':'#294e4c',-.4);
+    }
+  }
+  function building(ctx,x,y,s,kind) {
+    ellipse(ctx,x+s*.48,y+s*.72,s*.91,s*.32,'#111e2c66');
+    polygon(ctx,[[x-s*.7,y],[x-s*.7,y+s*.65],[x+s*.44,y+s*.78],[x+s*.44,y]],'#947867');
+    polygon(ctx,[[x+s*.44,y],[x+s*.93,y-s*.32],[x+s*.93,y+s*.36],[x+s*.44,y+s*.78]],'#514c52');
+    polygon(ctx,[[x-s*.86,y+.08*s],[x-s*.25,y-s*.63],[x+s*.57,y-s*.78],[x+s*.98,y-s*.28],[x+s*.44,y+s*.15]],kind%2?'#6d4553':'#724853');
+    polygon(ctx,[[x-s*.86,y+.08*s],[x-s*.25,y-s*.63],[x+s*.57,y-s*.78],[x+s*.07,y-s*.17]],'#cf8b74');
+    glow(ctx,x-s*.17,y+s*.38,s*.55,s*.34,'#ffab5060');
+    ctx.fillStyle='#ffd992';ctx.fillRect(x-s*.28,y+s*.26,s*.22,s*.2);
+  }
+  function tower(ctx,x,y,s) {
+    polygon(ctx,[[x-s*.32,y],[x-s*.13,y-s*1.66],[x+s*.18,y-s*1.66],[x+s*.34,y]],'#cdb696');
+    polygon(ctx,[[x,y],[x+.08*s,y-s*1.66],[x+s*.18,y-s*1.66],[x+s*.34,y]],'#837878');
+    polygon(ctx,[[x-s*.34,y-s*1.65],[x,y-s*2.12],[x+s*.34,y-s*1.65]],'#e88270');
+    glow(ctx,x,y-s*1.54,s*2.2,s*.62,'#ffd88dc4');
+    ctx.fillStyle='#ffeab1';ctx.fillRect(x-s*.13,y-s*1.65,s*.26,s*.22);
+    polygon(ctx,[[x,y-s*1.58],[x-s*4.5,y-s*2.02],[x-s*4.5,y-s*1.21]],'#ffe0a221');
+  }
+  function island(ctx,s) {
+    const {x,y,rx,ry}=s;
+    const [rock,moss,sand,leaf]=biomes[s.biome];
+    const random=rng(s.id*117+911);
+    for(let i=4;i>=0;i--){
+      contour(ctx,s,1.075+i*.038,6+i*2);
+      ctx.strokeStyle=i%2?'#b4ebe151':'#81d6c366';ctx.lineWidth=1.2;ctx.stroke();
+    }
+    const cliff=ctx.createLinearGradient(x-rx,y-ry,x+rx*.62,y+ry);
+    cliff.addColorStop(0,sand);cliff.addColorStop(.46,rock);cliff.addColorStop(1,'#132939');
+    contour(ctx,s,1.01,ry*.21);ctx.fillStyle=cliff;ctx.fill();
+    for(let i=0;i<23;i++) {
+      const a=.04+i/23*Math.PI, t=s.profile[Math.round(a/tau*44)];
+      const xx=x+Math.cos(a)*rx*t, yy=y+Math.sin(a)*ry*t;
+      line(ctx,[[xx-1,yy-5],[xx+(random()-.29)*5,yy+ry*.17]],i%3?'#192a3760':'#e5b69c65',.6+random()*2);
+    }
+    contour(ctx,s,1,0);ctx.fillStyle=sand;ctx.fill();
+    contour(ctx,s,.95,-2);
+    const top=ctx.createLinearGradient(x-rx*.4,y-ry,x+rx*.45,y+ry*.8);
+    top.addColorStop(0,moss);top.addColorStop(.45,rock);top.addColorStop(1,'#173b41');
+    ctx.fillStyle=top;ctx.fill();
+    ctx.save();ctx.clip();
+    for(let i=0;i<rx*18;i++){
+      const px=x+(random()-.5)*2.15*rx,py=y+(random()-.5)*2.2*ry;
+      ctx.globalAlpha=.06+random()*.32;
+      line(ctx,[[px,py],[px+random()*4+1,py-random()*2]],i%4?moss:'#f5d19b',.5+random()*1.6);
+    }
+    ctx.globalAlpha=1;
+    for(let ring=0;ring<5;ring++){
+      const t=.92-ring*.126;
+      ctx.beginPath();ctx.ellipse(x-rx*.1,y-ry*.12,rx*t,ry*t*.84,-.055,.09,2.85);
+      ctx.strokeStyle=ring%2?'#a8bd8277':'#c8b17572';ctx.lineWidth=1+rx*.017;ctx.stroke();
+      ctx.beginPath();ctx.ellipse(x-rx*.1,y-ry*.12+2,rx*t,ry*t*.84,-.055,.14,2.83);
+      ctx.strokeStyle='#122c378e';ctx.lineWidth=1.4;ctx.stroke();
+    }
+    ctx.restore();
+    const objects=[];
+    for(let i=0;i<Math.round(rx*.26);i++) {
+      const a=random()*tau,dist=Math.sqrt(random())*.78;
+      const tx=x+Math.cos(a)*rx*dist,ty=y+Math.sin(a)*ry*dist;
+      if(s.id===0&&Math.hypot((tx-x)*.7,ty-y+16)<31)continue;
+      const size=rx*(.047+random()*.058);
+      objects.push([ty,()=>smallTree(ctx,tx,ty,size,leaf,41*i+s.id)]);
+    }
+    if([2,3,5,6,7].includes(s.biome)||s.id===1) {
+      for(let i=0;i<Math.ceil(rx/15);i++){
+        const tx=x+rx*(.13+(random()-.5)*.59), ty=y+ry*(random()*.72-.34);
+        objects.push([ty,()=>building(ctx,tx,ty,rx*(.073+random()*.053),s.biome)]);
+      }
+    }
+    if([3,6,7,12,22].includes(s.id))objects.push([y-ry*.26,()=>tower(ctx,x+rx*.53,y-ry*.26,rx*.16)]);
+    objects.sort((a,b)=>a[0]-b[0]).forEach(o=>o[1]());
+    if(s.biome===3||s.id===0){
+      const dx=x+rx*.29,dy=y+ry*.82;
+      line(ctx,[[dx,dy-6],[dx+rx*.21,dy+ry*.42]],'#201e30',8);
+      line(ctx,[[dx,dy-7],[dx+rx*.21,dy+ry*.42-2]],'#b88e71',4);
+      for(let i=0;i<5;i++)line(ctx,[[dx+i*rx*.051-3,dy+i*ry*.10],[dx+i*rx*.051-3,dy+i*ry*.10+8]],'#4f3d48',1.6);
+    }
+  }
+  function heartTree(ctx,s,scale=1,disease=0) {
+    const p=anchor(s);
+    const random=rng(14021);
+    ctx.save();ctx.translate(p.x,p.y);ctx.scale(scale,scale);
+    ellipse(ctx,27,8,89,19,'#122631aa',.12);
+    for(let i=0;i<21;i++){
+      const angle=i/21*tau;
+      const length=22+random()*40;
+      line(ctx,[[0,1],[Math.cos(angle)*length*.46,Math.sin(angle)*length*.26],[Math.cos(angle)*length,Math.sin(angle)*length*.42]],i%3?'#694d51':'#c38360',2.6+random()*2.5);
+    }
+    const branches=[
+      [[-5,6],[-7,-38],[1,-80],[-10,-139],[1,-187]],
+      [[-2,-43],[-22,-73],[-47,-104],[-83,-120]],
+      [[-9,-63],[12,-87],[45,-119],[74,-139]],
+      [[-5,-92],[-39,-122],[-63,-148],[-96,-153]],
+      [[-9,-121],[14,-139],[39,-164],[64,-171]],
+      [[-7,-136],[-16,-158],[-38,-182]],
+      [[-4,-146],[10,-172],[25,-194]],
+      [[-43,-103],[-61,-107],[-94,-103]],
+      [[42,-119],[69,-112],[103,-126]]
+    ];
+    branches.forEach((pts,i)=>{
+      line(ctx,pts,'#2c2938',i===0?24:11);
+      line(ctx,pts.map(([x,y])=>[x-3,y-2]),'#905854',i===0?11:5);
+      line(ctx,pts.map(([x,y])=>[x-5,y-3]),'#df9c6b',i===0?3:1.8);
+    });
+    const crowns=[[-98,-117,34,16],[-85,-150,48,24],[-45,-175,49,24],[-9,-193,43,28],[30,-187,50,24],[69,-163,47,22],[99,-132,39,21],[56,-126,39,24],[-52,-126,32,18],[5,-152,49,23]];
+    crowns.sort((a,b)=>a[1]-b[1]);
+    const colors=disease>.65?['#391f3a','#644052','#914e60','#be6d70']:['#655356','#976452','#d38b5c','#f6b16c','#ffd892'];
+    for(const [x,y,rx,ry] of crowns) {
+      glow(ctx,x,y,rx*1.11,ry*1.3,disease>.65?'#d8436e4d':'#ffd38d87');
+      for(let i=0;i<270;i++) {
+        const a=random()*tau,r=Math.sqrt(random());
+        const px=x+Math.cos(a)*rx*r,py=y+Math.sin(a)*ry*r;
+        const lit=Math.min(colors.length-1,Math.max(0,Math.floor((1-py/(y*1.1)+random()*.73)*colors.length)));
+        const index=Math.abs(py-y+ry*.66)<ry*.55&&px<x+rx*.63&&random()<.77?colors.length-1:lit;
+        ellipse(ctx,px,py,1.3+random()*4.6,.7+random()*2.2,colors[index],random()-.5);
+      }
+      for(let i=0;i<7;i++) {
+        const px=x+(random()-.5)*rx*1.55,py=y+random()*ry*.9;
+        line(ctx,[[px,py],[px+2,py+6]],'#50354b7f',1);
+        ellipse(ctx,px+2,py+6,2.6,3.6,disease>.65?'#36243f':'#ff795e');
+        ellipse(ctx,px+1,py+5,1,1.7,'#ffd994');
+      }
+    }
+    for(let i=0;i<94;i++){
+      const x=(random()-.5)*318,y=-(random()*220);
+      const r=.5+random()*1.5;
+      if(i%6===0)glow(ctx,x,y,8,5,'#ffd99d6e');
+      ellipse(ctx,x,y,r,r*.72,i%3?'#ffe5a8b5':'#ffa98daf');
+    }
+    ctx.restore();
+  }
+  function drawRoots(ctx,edges,t,mask=false) {
+    for(const e of edges) {
+      const steps=Array.from({length:55},(_,i)=>{
+        const p=curve(e.a,e.b,i/54);return [p.x,p.y];
+      });
+      if(mask){line(ctx,steps,'white',13);continue;}
+      ctx.lineJoin='round';ctx.lineCap='round';
+      line(ctx,steps.map(([x,y])=>[x,y+8]),'#091f325c',19);
+      line(ctx,steps,'#fac48726',34);
+      line(ctx,steps,'#ffc27244',23);
+      line(ctx,steps,'#5e3848',13);
+      line(ctx,steps,'#bb735c',10);
+      line(ctx,steps.map(([x,y],i)=>[x,y-Math.sin(i*.41)*4]),'#ffb470',4.6);
+      line(ctx,steps.map(([x,y],i)=>[x,y+Math.sin(i*.41)*4]),'#ffe5a7',2.2);
+      for(let i=3;i<steps.length-3;i+=2){
+        const [x,y]=steps[i];
+        const [x2,y2]=steps[i+1];
+        line(ctx,[[x-1,y-5],[x2+2,y2+4]],i%4===1?'#f9bc83':'#843d51',1.35);
+        if(i%6===1) {
+          const side=i%4===1?1:-1;
+          line(ctx,[[x,y+side*2],[x+4,y+side*10],[x+11,y+side*15]],'#e9aa8277',1.3);
+        }
+      }
+      if(e.strain>.13){
+        const progress=e.from===e.b?1-e.strain:e.strain;
+        for(let i=0;i<23;i++){
+          const at=progress+(i-12)*.013;
+          if(at<.04||at>.97)continue;
+          const p=curve(e.a,e.b,at);
+          glow(ctx,p.x,p.y,17,14,'#f55d8e69');
+          const r=4+Math.sin(i*7)*2.8+(i%2)*2;
+          ellipse(ctx,p.x,p.y+Math.sin(i*4.1)*5,r+3,r*.7+2,'#f36c8e',i*.8);
+          ellipse(ctx,p.x,p.y+Math.sin(i*4.1)*5,r+2,r*.59+1,'#2b1935',i*.8);
+          ellipse(ctx,p.x+2,p.y-2,1.2,1.5,'#ff96a4');
+        }
+        const p=curve(e.a,e.b,Math.max(.04,Math.min(.96,progress)));
+        for(let i=0;i<11;i++){
+          const angle=t*.0006+i*2.4,range=8+(i*7)%29;
+          ellipse(ctx,p.x+Math.cos(angle)*range,p.y+Math.sin(angle)*range*.65,1.9,1.3,'#ff88a2');
+        }
+      }
+    }
+  }
+  function vessel(ctx,x,y,angle=0,walking=false) {
+    ctx.save();ctx.translate(x,y);
+    if(walking){
+      ellipse(ctx,3,3,8,3,'#0c2423b0');
+      ellipse(ctx,0,-8,4,5,'#f7d9a0');
+      polygon(ctx,[[-4,-5],[4,-5],[6,3],[-5,3]],'#dd775e');
+      line(ctx,[[4,-4],[7,4]],'#ffe19d',1.4);ctx.restore();return;
+    }
+    ctx.scale(Math.cos(angle)<-.2?-1:1,1);
+    line(ctx,[[-55,10],[-25,6],[-9,2]],'#b4efcf68',2);
+    line(ctx,[[-43,17],[-15,10],[1,3]],'#d7fff07b',1.3);
+    ellipse(ctx,2,4,20,7,'#b5d8c058');
+    polygon(ctx,[[-20,-1],[17,-1],[25,-6],[16,7],[-14,8]],'#492e44');
+    line(ctx,[[-20,-2],[17,-2],[25,-6]],'#ffc296',2.3);
+    line(ctx,[[1,1],[1,-35]],'#493644',2.5);
+    polygon(ctx,[[0,-33],[-12,-8],[0,-7]],'#e5ac87');
+    polygon(ctx,[[3,-33],[16,-7],[3,-5]],'#fff0bf');
+    line(ctx,[[1,-34],[9,-34],[13,-36]],'#f28982',1.5);
+    ctx.restore();
+  }
+  const ground=make();
+  const groundCtx=ground.getContext('2d');
+  ocean(groundCtx);
+  const sorted=[...sites].sort((a,b)=>a.y-b.y);
+  for(const site of sorted)island(groundCtx,site);
+  const hero=make();
+  heartTree(hero.getContext('2d'),sites[0]);
+  const sick=make();
+  heartTree(sick.getContext('2d'),sites[0],1,1);
+  function label(ctx,text,x,y,size=13,color='#f6e6bc',font='sans-serif',weight=700) {
+    ctx.fillStyle=color;ctx.font=weight+' '+size+'px '+font;ctx.fillText(text,x,y);
+  }
+  function caps(ctx,value,x,y,size=11,color='#eec39d',spacing=1.65) {
+    ctx.font='700 '+size+'px sans-serif';ctx.fillStyle=color;
+    for(const ch of value){
+      ctx.fillText(ch,x,y);x+=ctx.measureText(ch).width+spacing;
+    }
+  }
+  function panel(ctx,x,y,w,h) {
+    const g=ctx.createLinearGradient(x,y,x+w*.4,y+h);
+    g.addColorStop(0,'#16283bf2');g.addColorStop(1,'#192237f5');
+    polygon(ctx,[[x,y],[x+w-9,y],[x+w,y+9],[x+w,y+h],[x+9,y+h],[x,y+h-9]],g);
+    line(ctx,[[x,y+h-13],[x,y],[x+w-11,y]],'#cda99199',1);
+    line(ctx,[[x+10,y+h],[x+w,y+h],[x+w,y+8]],'#83899b75',1);
+  }
+  function insignia(ctx,x,y,scale=1,color='#f8c992') {
+    ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
+    line(ctx,[[-11,0],[0,-12],[11,0],[0,12],[-11,0]],color,1.2);
+    line(ctx,[[0,8],[0,-7],[4,-3],[0,0],[-4,-3]],color,1.25);ctx.restore();
+  }
+  function vista(ctx,state,t,metrics=false) {
+    ctx.drawImage(ground,0,0);
+    vessel(ctx,196,489,.12);
+    vessel(ctx,1148,496,2.9);
+    drawRoots(ctx,state.edges,t);
+    if((state.infect?.[0]??0)>.71)ctx.drawImage(sick,0,0);
+    else ctx.drawImage(hero,0,0);
+    for(const s of sites){
+      const p=anchor(s), infection=state.infect?.[s.id]??0;
+      if(infection>.27&&s.id!==0) {
+        const random=rng(s.id+16);
+        for(let j=0;j<Math.floor(infection*29);j++){
+          const a=random()*tau,d=Math.sqrt(random());
+          const x=p.x+Math.cos(a)*s.rx*.7*d,y=p.y+Math.sin(a)*s.ry*.64*d;
+          glow(ctx,x,y,12,7,'#eb47786d');ellipse(ctx,x,y,2+random()*5,1+random()*3,'#392038');
+        }
+      }
+      const pstate=(state.fruit?.[s.id]??0)>0;
+      if(!metrics && state.scene!=='cover' && (pstate || state.selected===s.id || state.player?.target?.id===s.id)){
+        ctx.beginPath();ctx.ellipse(p.x,p.y+4,16,7,0,0,tau);
+        ctx.strokeStyle=pstate?'#f9db88':'#d7fff2';ctx.lineWidth=1.5;ctx.stroke();
+        insignia(ctx,p.x,p.y-18,.55,pstate?'#ffe2a0':'#d7fff2');
+      }
+    }
+    if(state.player)vessel(ctx,state.player.x,state.player.y,state.player.angle,state.player.walk);
+    if(metrics || state.scene==='cover'){
+      const p=anchor(sites[0]);glow(ctx,p.x,p.y+4,107,49,'#ffe49b77');
+      for(let i=0;i<25;i++){
+        const a=i*2.399,r=14+(i*89)%97;
+        ellipse(ctx,p.x+Math.cos(a)*r,p.y+Math.sin(a)*r*.42,1.5+(i%3)*.6,1.45,'#ffebb1');
+      }
+      for(const id of [0,1,2,3,4,5,6]) {
+        const s=sites[id],y=Math.min(607,s.y+s.ry*.91+14);
+        ctx.font='700 10px sans-serif';const width=ctx.measureText(s.name.toUpperCase()).width+19;
+        panel(ctx,s.x-width/2,y-13,width,18);
+        label(ctx,s.name.toUpperCase(),s.x-width/2+9,y,10,'#fff0ca');
+      }
+    }
+  }
+  function coverHud(ctx,state,headerOnly=false) {
+    insignia(ctx,55,39,1.02);
+    caps(ctx,'GRAFTWORLD  /  THE ORCHARD ARCHIPELAGO',76,43,12);
+    label(ctx,'EVERY TREE YOU GRAFT FRUITS ON ANOTHER ISLAND.',43,95,40,'#fff0c7','Georgia');
+    caps(ctx,'GRAFTER VS BLIGHT  /  EVERY ROOT GIVES THE BLIGHT A WAY ACROSS',48,121,11,'#f7bda6',2);
+    if(headerOnly)return;
+    panel(ctx,984,132,251,121);
+    caps(ctx,'ORDER BOARD  /  '+state.orderCode,1001,153);
+    label(ctx,state.orderName,1001,181,24,'#fff1c5','Georgia');
+    label(ctx,state.orderFruit,1001,203,13,'#bfe1d8');
+    label(ctx,state.orderDock,1001,226,12,'#f8c18c');
+    panel(ctx,42,620,305,61);
+    caps(ctx,'GRAFTS',56,633,10);
+    caps(ctx,'BLIGHT PRESSURE',156,633,10,'#f4a1ae',1.15);
+    label(ctx,String(state.edges.length).padStart(2,'0'),55,667,32);
+    label(ctx,state.pressure+'%',155,667,32,'#ffa2b1');
+    line(ctx,[[132,627],[132,667]],'#a5979177',1);
+    panel(ctx,368,620,514,61);
+    caps(ctx,'FIELD NOTE  /  '+state.season,385,634,10);
+    label(ctx,state.hint,385,660,15);
+    panel(ctx,902,620,333,61);
+    caps(ctx,'ARCHIPELAGO  /  24 ISLANDS',915,633,9);
+    caps(ctx,'HARVEST',1138,633,9);
+    for(const s of sites) {
+      ellipse(ctx,919+(s.x-112)*.192,645+(s.y-175)*.065,2.7,1.55,s.id===0?'#ffd58c':'#8cb0a6');
+    }
+    label(ctx,String(state.harvest).padStart(2,'0'),1137,663,25,'#f9d9a1');
+    caps(ctx,'E GATHER / G GRAFT / H HARVEST / X PRUNE / Z UNDO / M ATLAS / ? RULES',44,702,9,'#efd4b8',1.26);
+  }
+  function coverMeasures(edges) {
+    const c=make(),ctx=c.getContext('2d');
+    drawRoots(ctx,edges,0,true);
+    const mechanism=ctx.getImageData(0,0,W,H).data;
+    const canopy=hero.getContext('2d').getImageData(0,0,W,H).data;
+    let pixels=0,minX=W,minY=H,maxX=0,maxY=0;
+    ctx.drawImage(hero,0,0);
+    contour(ctx,sites[0],1.01,sites[0].ry*.21);ctx.fillStyle='white';ctx.fill();
+    const subject=ctx.getImageData(0,0,W,H).data;
+    const hud=[[984,132,251,121],[42,620,305,61],[368,620,514,61],[902,620,333,61],
+      ...[0,1,2,3,4,5,6].map(id=>{
+        const s=sites[id];ctx.font='700 10px sans-serif';
+        const w=ctx.measureText(s.name.toUpperCase()).width+19;
+        return [s.x-w/2,Math.min(607,s.y+s.ry*.91+14)-13,w,18];
+      })];
+    const type=make(), typeCtx=type.getContext('2d');
+    coverHud(typeCtx,null,true);
+    caps(typeCtx,'E GATHER / G GRAFT / H HARVEST / X PRUNE / Z UNDO / M ATLAS / ? RULES',44,702,9,'white',1.26);
+    const glyphs=typeCtx.getImageData(0,0,W,H).data;
+    let ui=0, largest=0, covered=0, subjectPixels=0, obscuredMechanism=0;
+    for(const [, ,w,h] of hud)largest=Math.max(largest,Math.ceil(w)*h);
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+      const a=(y*W+x)*4+3;
+      const isUI=glyphs[a]>=128||hud.some(([left,top,w,h])=>x>=left&&x<left+w&&y>=top&&y<top+h);
+      if(isUI)ui++;
+      if(mechanism[a]>=128&&canopy[a]<128){pixels++;if(isUI)obscuredMechanism++;}
+      if(subject[a]<128)continue;
+      subjectPixels++;if(isUI)covered++;
+      minX=Math.min(x,minX);minY=Math.min(y,minY);maxX=Math.max(x,maxX);maxY=Math.max(y,maxY);
+    }
+    return {subject:[minX,minY,maxX,maxY],pixels,covered,subjectPixels,ui,largest,obscuredMechanism};
+  }
+  globalThis.Art={vista,coverHud,coverMeasures,label,caps,panel,line,ellipse,glow,polygon,insignia};
+})();
+
+(() => {
+  const {sites,anchor}=World;
+  const {species,grafts,seasons,tools,orchard,dimensions,total}=Orchards;
+  const {orders,patterns}=Contracts;
+  const {label,caps,panel,line,ellipse,glow,polygon,insignia}=Art;
+  const {number,pressure,hint}=Sim;
+  const ink='#f9e7bc', pale='#bbd9d3', gold='#ffd190', rose='#f6a2b3';
+  const keyHelp='CLICK WATER TO SAIL  /  ARROW KEYS MOVE  /  LAND NEAR THE ORCHARD TO ACT';
+  function strap(ctx,text,x,y,right=1236) {
+    caps(ctx,text,x,y,11,gold,1.8);
+    line(ctx,[[x,y+10],[right,y+10]],'#d7b3956a',1);
+  }
+  function readable(ctx,text,x,y,max,size=15,color=pale,lineHeight=21) {
+    const words=text.split(' '); let row='';
+    ctx.font='500 '+size+'px sans-serif';
+    for(const word of words){
+      if(row&&ctx.measureText(row+' '+word).width>max){
+        label(ctx,row,x,y,size,color,'sans-serif',500);row=word;y+=lineHeight;
+      } else row+=(row?' ':'')+word;
+    }
+    if(row)label(ctx,row,x,y,size,color,'sans-serif',500);
+    return y;
+  }
+  function button(ctx,hit,id,x,y,w,h,name,key='',accent=false) {
+    const fill=accent?'#f0ca91':'#21374a';
+    polygon(ctx,[[x,y],[x+w-7,y],[x+w,y+7],[x+w,y+h],[x+7,y+h],[x,y+h-7]],fill);
+    line(ctx,[[x,y+h-8],[x,y],[x+w-8,y]],accent?'#fff0ca':'#94aeb18a',1);
+    line(ctx,[[x+8,y+h],[x+w,y+h],[x+w,y+7]],accent?'#a67354':'#081f34',1);
+    caps(ctx,name,x+10,y+h*.62,10,accent?'#272638':ink,.8);
+    if(key){
+      ctx.font='700 10px sans-serif';
+      label(ctx,key,x+w-10-ctx.measureText(key).width,y+h*.62,10,accent?'#644454':gold);
+    }
+    hit.push({id,x,y,w,h});
+  }
+  function map(ctx,state,x,y,w,h,mode='small',hit=[]) {
+    const X=p=>x+(p.x-100)*w/1060,Y=p=>y+(p.y-169)*h/433;
+    if(mode!=='title')for(let i=0;i<6;i++)line(ctx,[[x,y+i*h/5],[x+w,y+i*h/5]],'#8eacb527',1);
+    for(const e of state?.edges??[]){
+      line(ctx,[[X(sites[e.a]),Y(sites[e.a])],[X(sites[e.b]),Y(sites[e.b])]],e.strain>.25?rose:'#d1ab799e',1.4);
+    }
+    for(const p of [...sites].sort((a,b)=>a.y-b.y)){
+      const mx=X(p),my=Y(p);
+      const selected=state?.selected===p.id;
+      const infection=state?.infect?.[p.id]??0;
+      const ripe=(state?.fruit?.[p.id]??0)>0;
+      const status=infection>.5?rose:ripe||selected||p.id===0?gold:'#afd7cb';
+      if(mode==='title'){
+        ellipse(ctx,mx,my,11,11,'#17283ae8');
+        label(ctx,number(p.id+1),mx-6.5,my+4,10,status);
+      } else {
+        if(mode==='atlas'){
+          ellipse(ctx,mx,my,p.rx*.126,p.ry*.16,status+'49',-.12);
+          label(ctx,number(p.id+1),mx+6,my-4,10,status);
+          hit.push({id:'island:'+p.id,x:mx-15,y:my-10,w:30,h:20});
+        }
+        ellipse(ctx,mx,my,selected?5.4:3.4,selected?3.4:2.1,status);
+      }
+    }
+    if(state?.player&&mode!=='title')insignia(ctx,X(state.player),Y(state.player),mode==='small'?.36:.78,'#fff4dc');
+  }
+  function heroTitle(ctx,hit) {
+    const g=ctx.createLinearGradient(0,22,0,222);
+    g.addColorStop(0,'#102030f5');g.addColorStop(1,'#10203000');
+    ctx.fillStyle=g;ctx.fillRect(0,0,1280,225);
+    insignia(ctx,52,38,1.1);
+    strap(ctx,'FIELD ATLAS  /  GRAFTER VS BLIGHT',75,42,502);
+    label(ctx,'GRAFTWORLD',41,115,70,ink,'Georgia');
+    label(ctx,'Every tree you graft fruits on another island.',44,149,23,ink,'Georgia',500);
+    label(ctx,'The blight travels your grafts.',45,175,18,'#f7abaf','Georgia');
+    button(ctx,hit,'start',663,49,177,38,'BEGIN VOYAGE','ENTER',true);
+    button(ctx,hit,'rules',663,96,123,34,'FIELD GUIDE','?');
+    panel(ctx,931,38,305,140);
+    caps(ctx,'THE ORCHARD ARCHIPELAGO',949,65,11);
+    label(ctx,total.toLocaleString('en-US'),947,115,47,ink,'Georgia');
+    caps(ctx,'POSSIBLE ORCHARDS',951,140,11,pale);
+    label(ctx,orders.length+' orders  /  '+patterns.length+' strains  /  '+tools.length+' tools',951,161,13,gold);
+    map(ctx,null,99,179,1060,431,'title');
+    panel(ctx,43,621,1193,65);
+    const axes=['ISLANDS','SPECIES','GRAFTS','SEASONS'];
+    dimensions.forEach((n,i)=>{
+      const x=61+i*226;
+      label(ctx,String(n),x,661,32,ink,'Georgia');
+      caps(ctx,axes[i],x+52,655,11,pale);
+      label(ctx,i===3?'=':'×',x+188,659,25,gold,'Georgia');
+    });
+    label(ctx,total.toLocaleString('en-US'),968,661,36,gold,'Georgia');
+    caps(ctx,'ORCHARDS',1137,655,11,pale);
+    caps(ctx,'24 NUMBERED PORTS  /  ONE OPEN ARCHIPELAGO',44,704,10,ink);
+  }
+  function board(ctx,state,hit,y=20) {
+    const order=orders[state.order];
+    panel(ctx,987,y,265,159);
+    caps(ctx,'ORDER BOARD  /  '+(order?number(order.id+1):'24')+' OF 24',1001,y+22,10);
+    label(ctx,order?.name??'Charter complete',1001,y+49,20,ink,'Georgia');
+    if(order){
+      label(ctx,species[order.species].name+'  '+state.bag[order.species]+' / '+order.count,1001,y+74,14,pale);
+      label(ctx,'Dock · '+sites[order.dock].name,1001,y+97,13,gold);
+    }
+    button(ctx,hit,'deliver',1001,y+113,114,31,'DELIVER','D');
+    button(ctx,hit,'orders',1124,y+113,114,31,'ORDERS','O');
+  }
+  function gameplay(ctx,state,hit,location) {
+    const order=orders[state.order];
+    panel(ctx,26,20,393,104);
+    insignia(ctx,47,43,.82);
+    caps(ctx,'GRAFTWORLD  /  '+seasons[state.season].name.toUpperCase(),65,47,11);
+    label(ctx,String(state.edges.length),42,87,32,ink,'Georgia');
+    caps(ctx,'GRAFTS',82,80,9,pale,1);
+    label(ctx,pressure(state)+'%',159,87,32,rose,'Georgia');
+    caps(ctx,'BLIGHT PRESSURE',237,80,9,rose,.85);
+    label(ctx,'Tide '+(state.turn%12+1)+'/12   ·   Picked '+state.harvest+'   ·   Orders '+state.order+'/24',43,111,13,pale);
+    board(ctx,state,hit);
+    for(const p of sites){
+      if(p.id===location||p.id===state.selected||p.id===order?.dock||state.player?.target?.id===p.id||p.id===state.scion?.source){
+        const y=Math.min(600,p.y+p.ry*.83+21);
+        ctx.font='700 11px sans-serif';const w=ctx.measureText(p.name).width+26;
+        panel(ctx,p.x-w/2,y-15,w,22);
+        label(ctx,p.name,p.x-w/2+13,y,11,p.id===location?gold:ink);
+      }
+      const sources=state.edges.filter(e=>e.a===p.id);
+      if(sources.length){
+        const point=anchor(p);
+        for(let i=0;i<Math.min(7,sources.length+2);i++){
+          const angle=i*1.7,color=species[sources[i%sources.length].species].color;
+          glow(ctx,point.x+Math.cos(angle)*13,point.y-14+Math.sin(angle)*8,4,3,color+'d0');
+        }
+      }
+    }
+    if(state.flash&&state.flashUntil>performance.now()){
+      const fade=(state.flashUntil-performance.now())/1500;
+      for(let i=0;i<19;i++){
+        const point=World.curve(state.flash.a,state.flash.b,i/18);
+        glow(ctx,point.x,point.y,24,15,`rgba(255,206,126,${Math.min(.7,fade)})`);
+        ellipse(ctx,point.x,point.y,2.2,1.7,'#fff0ba');
+      }
+    }
+    panel(ctx,26,611,964,94);
+    caps(ctx,location===null?'UNDER SAIL':sites[location].name.toUpperCase(),40,630,10);
+    const text=state.scion?'Scion · '+species[state.scion.species].name+'  /  '+grafts[state.recipe].name+'  ·  '+hint(state,location):hint(state,location);
+    label(ctx,text,168,631,13,ink,'sans-serif',600);
+    label(ctx,state.notice,41,651,12,pale,'sans-serif',500);
+    const commands=[
+      ['gather','GATHER','E',90],['graft','GRAFT','G',82],['harvest','PICK','H',72],
+      ['prune','PRUNE','X',81],['undo','UNDO','Z',78],['treat','TREAT','T',81],
+      ['kit','KIT','P',66],['wait','WAIT','SPACE',102],['rules','RULES','?',78]
+    ];
+    let bx=40;
+    for(const [id,title,key,w] of commands){
+      button(ctx,hit,id,bx,663,w,30,title,key,id==='graft'&&!!state.scion);bx+=w+7;
+    }
+    panel(ctx,1002,572,250,133);
+    caps(ctx,'COAST CHART',1018,591,10);
+    button(ctx,hit,'atlas',1146,579,91,28,'ATLAS','M');
+    map(ctx,state,1025,616,203,74);
+    caps(ctx,keyHelp,442,41,9,'#ffdbb7',.85);
+  }
+  function modal(ctx,hit,title,sub,info) {
+    ctx.fillStyle='#081525a3';ctx.fillRect(0,0,1280,720);
+    panel(ctx,135,56,1010,604);
+    insignia(ctx,168,90,.91);
+    caps(ctx,title,193,94,12,gold);
+    label(ctx,sub,157,143,34,ink,'Georgia');
+    line(ctx,[[158,164],[1120,164]],'#b6aa9e64',1);
+    button(ctx,hit,'close',1021,77,100,31,'CLOSE','ESC');
+    if(info)label(ctx,info,158,636,13,pale);
+  }
+  function atlas(ctx,state,hit,preview) {
+    modal(ctx,hit,'ATLAS  /  ARCHIPELAGO','Chart your next landfall','Click an island number or cycle the orchard preview. Each combination has a calculated yield and spread rate.');
+    const p=sites[preview.island], fruit=species[preview.species], method=grafts[preview.graft], season=seasons[preview.season];
+    panel(ctx,159,190,569,313);
+    map(ctx,state,183,221,516,255,'atlas',hit);
+    const info=orchard(p.id,preview.species,preview.graft,preview.season);
+    const entries=[
+      ['ISLAND',p.name,'island'],['SCION',fruit.name,'species'],['METHOD',method.name,'graft'],['TIDE',season.name,'season']
+    ];
+    for(const [index,[name,value,key]] of entries.entries()){
+      const y=209+index*72;
+      caps(ctx,name,751,y,10,gold);
+      label(ctx,value,752,y+30,21,ink,'Georgia');
+      button(ctx,hit,'cycle:'+key+':-1',1032,y+5,36,31,'‹');
+      button(ctx,hit,'cycle:'+key+':1',1074,y+5,36,31,'›');
+    }
+    label(ctx,info.yieldBase+' fruit  ·  '+Math.round(info.spread*100)+'% transfer  ·  '+info.delay+' turns to ripen',751,515,14,pale);
+    label(ctx,biomeName(p)+'  ·  '+number(state?.fruit?.[p.id]??0)+' ripe now',164,533,14,pale);
+    button(ctx,hit,'sail',160,553,189,36,'SAIL TO '+p.name.toUpperCase(),'ENTER',true);
+    button(ctx,hit,'rootTarget',363,553,201,36,'MARK AS ROOT TARGET');
+    button(ctx,hit,'useRecipe',751,553,206,36,'USE PREVIEW METHOD');
+  }
+  function biomeName(p){return World.biomes[p.biome][4];}
+  function orderList(ctx,state,hit,offset) {
+    modal(ctx,hit,'COUNCIL ORDERS  /  '+state.order+' DELIVERED','The harvest ladder','Fulfil three contracts by a season bell to renew the charter. Continue afterward for all 24.');
+    for(let i=0;i<8;i++){
+      const order=orders[offset+i];
+      if(!order)continue;
+      const y=201+i*48;
+      if(order.id===state.order)panel(ctx,156,y-20,966,40);
+      label(ctx,number(order.id+1),171,y+7,18,order.id===state.order?gold:pale,'Georgia');
+      label(ctx,order.name,233,y+7,18,ink,'Georgia');
+      label(ctx,order.count+' × '+species[order.species].name,564,y+7,14,pale);
+      label(ctx,sites[order.dock].name,799,y+7,14,pale);
+      caps(ctx,order.id<state.order?'DELIVERED':order.id===state.order?'ACTIVE':'QUEUED',1002,y+7,9,order.id===state.order?gold:pale);
+      line(ctx,[[164,y+20],[1120,y+20]],'#bac5b132',1);
+    }
+    button(ctx,hit,'orderPrev',160,577,115,29,'PREVIOUS');
+    button(ctx,hit,'orderNext',288,577,101,29,'NEXT');
+  }
+  function kit(ctx,state,hit) {
+    modal(ctx,hit,'FIELD KIT  /  '+state.stock+' TREATMENT KITS','Graft recipes and blight tools',
+      'Treatment clears some of the rot and protects the root. The final column shows its fruit cost.');
+    label(ctx,'Graft method',160,202,20,ink,'Georgia');
+    label(ctx,grafts[state.recipe].name,161,245,20,gold,'Georgia');
+    button(ctx,hit,'recipePrev',161,265,106,33,'PREVIOUS');
+    button(ctx,hit,'recipeNext',277,265,89,33,'NEXT');
+    const g=grafts[state.recipe];
+    readable(ctx,g.delay+' turns to ripen. Yield modifier '+g.yieldBonus+'. Transfer multiplier ×'+g.permeability.toFixed(2)+'.',161,324,236);
+    label(ctx,'Active tool',160,399,20,ink,'Georgia');
+    label(ctx,tools[state.tool].name,161,427,20,gold,'Georgia');
+    readable(ctx,'TREAT applies this tool to the marked root or the most infected root at your current island.',161,465,235);
+    const x=441;
+    caps(ctx,'TOOL',x,201,10);
+    caps(ctx,'CLEAN',743,201,10);
+    caps(ctx,'SHIELD',838,201,10);
+    caps(ctx,'FRUIT COST',956,201,10);
+    for(const [i,tool] of tools.entries()){
+      const y=211+i*30;
+      button(ctx,hit,'tool:'+i,x,y,266,26,tool.name.toUpperCase(),'',state.tool===i);
+      label(ctx,Math.round(tool.clean*100)+'%',744,y+18,13,pale);
+      label(ctx,Math.round(tool.shield*100)+'%',839,y+18,13,pale);
+      label(ctx,String(tool.cost),957,y+18,13,pale);
+    }
+  }
+  function rules(ctx,hit) {
+    modal(ctx,hit,'FIELD GUIDE  /  THE GRAFTER AND THE BLIGHT','One root, two islands',
+      'The world advances on field actions. Explore as long as you like between tides.');
+    const entries=[
+      ['01','Sail and walk','Click water or an island to move, or steer with the arrow keys. Your boat becomes a walker on land. Stop near the orchard to use a field action.'],
+      ['02','Gather and graft','Gather a native scion with E. Sail to another island and graft it with G. The source tree flowers, and the tree across the water fruits.'],
+      ['03','Pick and deliver','Gold diamonds show ripe orchards. H picks their fruit. Carry the order to its named dock and press D. Space waits one field turn.'],
+      ['04','Watch the roots','The blight seeds the highest-degree island. Violet fronts travel along roots. X prunes the selected or most infected incident root. Z undoes the last cut and tide.'],
+      ['05','Choose your tools','P opens the graft recipes and field kit. T treats a root using one kit. Orders pay in kits. The atlas can mark a specific neighbor for pruning or treatment.'],
+      ['06','Renew the charter','Three deliveries by a season bell win a charter. Keep sailing for the remaining orders. Extensive rot or a missed final bell ends the run.']
+    ];
+    for(const [i,[n,name,body]] of entries.entries()){
+      const x=161+(i%2)*497,y=201+Math.floor(i/2)*130;
+      insignia(ctx,x+10,y+9,.8);
+      caps(ctx,n,x+29,y+12,10);
+      label(ctx,name,x,y+40,23,ink,'Georgia');
+      readable(ctx,body,x,y+65,440,15,pale,19);
+    }
+  }
+  function outcome(ctx,state,hit) {
+    const win=state.outcome==='win';
+    const tone=win?gold:rose;
+    const left=38;
+    const g=ctx.createLinearGradient(0,0,872,0);
+    g.addColorStop(0,'#101b2efb');g.addColorStop(.44,'#101b2ede');g.addColorStop(1,'#101b2e00');
+    ctx.fillStyle=g;ctx.fillRect(0,0,1280,720);
+    const tide=seasons[state.season];
+    insignia(ctx,left+14,52,1.26,tone);
+    strap(ctx,'GRAFTWORLD  /  SEASON '+number(state.season+1)+'  /  '+tide.name.toUpperCase(),left+38,56,506);
+    caps(ctx,win?'CHARTER RENEWED':'ARCHIPELAGO LOST',left+4,110,12,tone,2.6);
+    label(ctx,win?'The orchard holds.':'The roots went dark.',left,177,58,ink,'Georgia');
+    label(ctx,state.reason,left+4,211,17,pale,'Georgia');
+    const cards=win?[
+      [state.harvest,'FRUIT PICKED'],[state.order+' / 24','ORDERS DELIVERED'],
+      [state.visited.size+' / 24','ISLANDS VISITED'],[state.pruned,'ROOTS PRUNED']
+    ]:[
+      [state.infect.filter(n=>n>.72).length,'ORCHARDS IN ROT'],[state.peak+'%','PEAK PRESSURE'],
+      [state.edges.length,'ROOTS STILL JOINED'],[state.order+' / 24','ORDERS DELIVERED']
+    ];
+    cards.forEach(([value,name],i)=>{
+      const x=left+(i%2)*215, y=237+Math.floor(i/2)*85;
+      panel(ctx,x,y,204,76);
+      label(ctx,String(value),x+15,y+40,34,tone,'Georgia');
+      caps(ctx,name,x+15,y+61,10,pale,1);
+    });
+    panel(ctx,left,414,419,122);
+    if(win) {
+      caps(ctx,'NEXT SEASON  /  '+seasons[(state.season+1)%seasons.length].name.toUpperCase(),left+14,439,10,tone);
+      const order=orders[state.order];
+      const next=order?'Deliver '+order.count+' '+species[order.species].name+' to '+sites[order.dock].name+'.':'All 24 council orders are delivered.';
+      readable(ctx,next,left+14,466,379,16,ink);
+    } else{
+      caps(ctx,'TURNING POINT',left+14,439,10,tone);
+      const last=state.turning;
+      const turning=last?sites[last.id].name+' drew the rot with '+last.degree+' joined roots on turn '+last.turn+'.':'The season bell rang with orders still open.';
+      const y=readable(ctx,turning,left+14,465,379,15,ink);
+      readable(ctx,'Next voyage: spread your grafts across more islands and prune the first violet front.',left+14,y+23,379,13,pale,17);
+    }
+    button(ctx,hit,win?'continue':'restart',left,554,win?192:199,40,win?'SAIL NEXT SEASON':'TRY AGAIN','ENTER',true);
+    button(ctx,hit,'title',left+215,554,119,40,'TITLE','ESC');
+    if(!win) {
+      const last=state.turning;
+      if(last) {
+        const a=anchor(sites[last.id]);
+        const tx=Math.max(544,a.x-19),ty=Math.max(211,a.y-140);
+        line(ctx,[[a.x,a.y],[tx+9,ty+10],[tx+170,ty+10]],rose,1.6);
+        panel(ctx,tx,ty-37,192,49);
+        caps(ctx,'BLIGHT STRIKE',tx+10,ty-18,9,rose);
+        label(ctx,sites[last.id].name,tx+10,ty+2,17,ink,'Georgia');
+      }
+    }
+    caps(ctx,win?'THE COUNCIL’S LEDGER':'THE LAST TIDE',left,695,10,tone,1.7);
+  }
+  globalThis.UI={heroTitle,gameplay,atlas,orderList,kit,rules,outcome};
+})();
+
+(() => {
+  const {sites,anchor}=World;
+  const {number,create,act,recalc,pressure,hint}=Sim;
+  const {species,seasons}=Orchards;
+  const {orders}=Contracts;
+  function cover() {
+    const state=create();
+    Object.assign(state,{turn:54,season:4,order:6,harvest:38,pruned:2,celebrated:6,pattern:5,player:{x:752,y:475,angle:0}});
+    state.bag[0]=4;
+    state.edges=[[0,1,.44],[0,2,0],[0,3,.73],[0,4,0],[0,5,.29],[0,6,0],[1,4,.22],[2,7,0],[3,13,0],[5,14,0],[1,9,0],[6,10,0],[4,15,0],[3,12,0]].map(([a,b,strain])=>({
+      a,b,strain,from:a,species:sites[a].native,recipe:(a+b)%36,ready:strain===.73?54:53,
+      shield:0,yieldCost:0,picked:0,ripe:0
+    }));
+    state.infect[0]=.66;state.infect[1]=.74;state.infect[3]=.75;state.infect[5]=.11;
+    recalc(state);
+    return state;
+  }
+  function coverCopy(state) {
+    const order=orders[state.order];
+    return {
+      ...state,scene:'cover',pressure:pressure(state),season:number(state.season+1)+' · '+seasons[state.season].name.toUpperCase(),
+      orderCode:order?number(order.id+1):'24',orderName:order?.name??'Charter complete',
+      orderFruit:order?species[order.species].name+'  '+number(state.bag[order.species])+' / '+number(order.count):'Council ledger complete',
+      orderDock:order?'Deliver to '+sites[order.dock].name:'All orders delivered',
+      hint:hint(state,null)
+    };
+  }
+  function at(state,site){state.player={...anchor(sites[site]),angle:0,walk:true};}
+  function win() {
+    const s=create();
+    s.recipe=18;
+    for(const [a,b,dock] of [[0,4,3],[1,9,2],[4,5,0]]){
+      act(s,'gather',a);
+      act(s,'graft',b);
+      if(!s.fruit[b])act(s,'wait');
+      act(s,'harvest',b);
+      act(s,'deliver',dock);
+    }
+    while(!s.outcome&&s.turn<24)act(s,'wait');
+    if(s.outcome!=='win')throw Error('The charter replay no longer wins.');
+    at(s,0);
+    return s;
+  }
+  function lose(){
+    const s=create();
+    s.recipe=28;
+    for(const b of [1,2,3,4,5,6,7,8,9,10]){
+      if(s.outcome)break;
+      act(s,'gather',0);act(s,'graft',b);
+    }
+    while(!s.outcome&&s.turn<36)act(s,'wait');
+    if(s.outcome!=='lose')throw Error('The hub replay no longer loses.');
+    at(s,8);
+    return s;
+  }
+  globalThis.Staging={cover,coverCopy,win,lose};
+})();
+
+(() => {
+  // Short envelopes of filtered noise make the field actions audible offline.
+  let audio=null;
+  const effects={
+    gather:[.10,970,.10],graft:[.29,1540,.10],harvest:[.18,2400,.072],
+    deliver:[.24,590,.086],prune:[.15,1900,.15],undo:[.12,740,.070],
+    treat:[.18,1160,.075],wait:[.25,340,.067],win:[.46,470,.11],lose:[.56,180,.11]
+  };
+  function play(action){
+    if(!effects[action]||!globalThis.AudioContext)return;
+    try{
+      audio??=new AudioContext();
+      if(audio.state==='suspended')audio.resume().catch(()=>{});
+      const [len,pitch,volume]=effects[action],n=Math.round(audio.sampleRate*len);
+      const buffer=audio.createBuffer(1,n,audio.sampleRate),samples=buffer.getChannelData(0);
+      const random=World.rng(n+pitch);
+      for(let i=0;i<n;i++){
+        const t=i/n;
+        samples[i]=(random()*2-1)*Math.sin(Math.PI*Math.min(1,t*8))**2*(1-t)**3;
+        if(t>.125)samples[i]=(random()*2-1)*(1-t)**4*.42;
+      }
+      const sound=audio.createBufferSource(),filter=audio.createBiquadFilter(),gain=audio.createGain();
+      sound.buffer=buffer;filter.type='bandpass';filter.Q=1.4;
+      filter.frequency.setValueAtTime(pitch,audio.currentTime);
+      filter.frequency.exponentialRampToValueAtTime(pitch*.36,audio.currentTime+len);
+      gain.gain.value=volume;
+      sound.connect(filter).connect(gain).connect(audio.destination);sound.start();
+    } catch {
+      // An unavailable audio device leaves visual feedback active.
+    }
+  }
+  globalThis.FieldSound={play};
+})();
+
+(() => {
+  const {W,H,sites,anchor,surface,closest}=World;
+  const canvas=document.querySelector('canvas');
+  const live=document.querySelector('#status');
+  const ctx=canvas.getContext('2d',{alpha:false});
+  const params=new URLSearchParams(location.search);
+  const requested=params.get('scene');
+  const watch=params.has('inspect');
+  let scene=['cover','win','lose'].includes(requested)?requested:'title';
+  let state=scene==='title'?Sim.create():Staging[scene]();
+  let modal=null, hits=[],offset=0,previous=performance.now(),hover=null,focused=null;
+  let preview={island:0,species:0,graft:0,season:0};
+  const held=new Set();
+  const arrows=['ArrowUp','ArrowDown','ArrowRight','ArrowLeft'];
+  const keys={e:'gather',g:'graft',h:'harvest',d:'deliver',x:'prune',z:'undo',t:'treat',
+    m:'atlas',o:'orders',p:'kit',r:'rules','?':'rules',' ':'wait'};
+  if(!state.player)spawn();
+  function spawn(){state.player={...anchor(sites[0]),angle:0,walk:true,target:null};}
+  function position(){return closest(state.player.x,state.player.y,24)?.id??null;}
+  function sail(x,y,id=null){
+    state.player.target={x,y,id};
+    if(id!==null)state.notice='Course set for '+sites[id].name+'.';
+  }
+  function chooseIsland(id){
+    const point=anchor(sites[id]);sail(point.x,point.y,id);
+  }
+  function notify(text){live.textContent=text;}
+  function toggle(next){
+    if(modal===next){modal=null;return;}
+    modal=next;
+    if(next==='atlas'){
+      const id=state.selected??position()??0;
+      preview={island:id,species:state.scion?.species??sites[id].native,graft:state.recipe,season:state.season};
+    }
+    if(next==='orders')offset=Math.min(16,Math.floor(state.order/8)*8);
+    notify(next+' opened');
+  }
+  function playScene(fresh){
+    if(fresh){state=Sim.create();spawn();}
+    scene='play';modal=null;
+    notify(state.notice);
+  }
+  function movement(dt) {
+    const p=state.player;
+    let dx=Number(held.has('ArrowRight'))-Number(held.has('ArrowLeft'));
+    let dy=Number(held.has('ArrowDown'))-Number(held.has('ArrowUp'));
+    const steering=Boolean(dx||dy);
+    if(steering)p.target=null;
+    else if(p.target){dx=p.target.x-p.x;dy=p.target.y-p.y;}
+    const dist=Math.hypot(dx,dy);
+    if(!dist){land(p);return;}
+    const reach=(p.walk?132:354)*dt;
+    const steps=steering?reach:Math.min(dist,reach);
+    p.x=Math.max(16,Math.min(W-16,p.x+dx/dist*steps));
+    p.y=Math.max(169,Math.min(604,p.y+dy/dist*steps));
+    p.angle=Math.atan2(dy,dx);
+    p.walk=sites.some(s=>surface(s,p.x,p.y));
+    const site=position();
+    if(site!==null)state.visited.add(site);
+    if(p.target&&dist<=steps+.001)land(p);
+  }
+  function land(player) {
+    if(player.target?.id!==null&&player.target?.id!==undefined){
+      state.notice='Landed at '+sites[player.target.id].name+'.';
+    }
+    player.target=null;
+  }
+  function command(id){
+    if(id==='start'||id==='restart'){playScene(true);return;}
+    if(id==='continue'){Sim.continueRun(state);playScene(false);return;}
+    if(id==='title'){scene='title';modal=null;state=Sim.create();spawn();return;}
+    if(id==='close'){modal=null;return;}
+    if(['rules','atlas','orders','kit'].includes(id)){toggle(id);return;}
+    if(modal) {
+      const [type,first,delta]=id.split(':');
+      if(type==='island'){preview.island=Number(first);return;}
+      if(type==='cycle'){
+        const axis=['island','species','graft','season'].indexOf(first),size=Orchards.dimensions[axis];
+        preview[first]=(preview[first]+Number(delta)+size)%size;return;
+      }
+      if(type==='tool'){state.tool=Number(first);return;}
+      if(id==='orderPrev')offset=Math.max(0,offset-8);
+      if(id==='orderNext')offset=Math.min(16,offset+8);
+      if(id==='recipePrev')state.recipe=(state.recipe+Orchards.grafts.length-1)%Orchards.grafts.length;
+      if(id==='recipeNext')state.recipe=(state.recipe+1)%Orchards.grafts.length;
+      if(id==='sail'){chooseIsland(preview.island);modal=null;}
+      if(id==='rootTarget'){state.selected=state.selected===preview.island?null:preview.island;modal=null;}
+      if(id==='useRecipe'){state.recipe=preview.graft;modal=null;}
+      return;
+    }
+    if(scene==='cover')playScene(false);
+    if(scene!=='play')return;
+    const local=position();
+    const success=id==='undo'?Sim.undo(state):Sim.act(state,id,local,state.selected===local?null:state.selected);
+    notify(state.notice);
+    if(!success)return;
+    FieldSound.play(id);
+    if(state.flash)state.flashUntil=performance.now()+1500;
+    if(state.outcome){scene=state.outcome;FieldSound.play(state.outcome);notify(state.reason);}
+  }
+  function pointer(event){
+    const box=canvas.getBoundingClientRect();
+    return {x:(event.clientX-box.left)*W/box.width,y:(event.clientY-box.top)*H/box.height};
+  }
+  function hitAt(p){return hits.find(b=>p.x>=b.x&&p.x<b.x+b.w&&p.y>=b.y&&p.y<b.y+b.h);}
+  canvas.addEventListener('pointermove',e=>{
+    hover=pointer(e);canvas.style.cursor=hitAt(hover)?'pointer':scene==='play'&&!modal?'crosshair':'default';
+  });
+  canvas.addEventListener('pointerleave',()=>{hover=null;});
+  canvas.addEventListener('contextmenu',e=>e.preventDefault());
+  canvas.addEventListener('click',e=>{
+    if(e.button!==0)return;
+    focused=null;
+    const p=pointer(e),h=hitAt(p);
+    if(h){command(h.id);return;}
+    if(modal)return;
+    if(scene==='cover')playScene(false);
+    else if(scene!=='play')return;
+    if(p.y<169||p.y>603)return;
+    const s=closest(p.x,p.y,30);
+    if(e.shiftKey&&s){state.selected=state.selected===s.id?null:s.id;return;}
+    if(s)chooseIsland(s.id);else sail(p.x,p.y);
+  });
+  addEventListener('keydown',e=>{
+    const k=e.key.length===1?e.key.toLowerCase():e.key;
+    if(arrows.includes(k)){
+      e.preventDefault();
+      if(scene==='cover')playScene(false);
+      if(scene==='play'&&!modal)held.add(k);
+      return;
+    }
+    if(k==='Tab'&&hits.length){
+      e.preventDefault();
+      const current=hits.findIndex(h=>h.id===focused);
+      const next=current===-1?(e.shiftKey?hits.length-1:0):(current+(e.shiftKey?-1:1)+hits.length)%hits.length;
+      focused=hits[next].id;
+      notify(focused.replaceAll(':',' '));
+      return;
+    }
+    if(!keys[k]&&!['Escape','Enter'].includes(k))return;
+    e.preventDefault();
+    if(e.repeat)return;
+    if(k==='Escape'){focused=null;if(modal)command('close');else command('title');return;}
+    if(k==='Enter'){
+      if(focused&&hits.some(h=>h.id===focused)){command(focused);return;}
+      if(modal==='atlas')command('sail');
+      else if(!modal) {
+        if(scene==='title')command('start');
+        if(scene==='cover')playScene(false);
+        if(scene==='lose')command('restart');
+        if(scene==='win')command('continue');
+      }
+      return;
+    }
+    if(scene==='play'||scene==='cover'||['rules','atlas'].includes(keys[k])){
+      focused=null;command(keys[k]);
+    }
+  });
+  addEventListener('keyup',e=>held.delete(e.key));
+  addEventListener('blur',()=>held.clear());
+  function frame(now){
+    const dt=Math.min(.043,Math.max(0,(now-previous)/1000));previous=now;
+    if(scene==='play'&&!modal)movement(dt);
+    hits=[];
+    if(scene==='cover'){
+      const presentation=Staging.coverCopy(state);
+      Art.vista(ctx,presentation,2700);Art.coverHud(ctx,presentation);
+    } else{
+      Art.vista(ctx,state,scene==='play'?now:2700);
+      if(scene==='title')UI.heroTitle(ctx,hits);
+      else if(state.outcome)UI.outcome(ctx,state,hits);
+      else UI.gameplay(ctx,state,hits,position());
+    }
+    if(modal){
+      hits=[];
+      if(modal==='atlas')UI.atlas(ctx,state,hits,preview);
+      if(modal==='orders')UI.orderList(ctx,state,hits,offset);
+      if(modal==='kit')UI.kit(ctx,state,hits);
+      if(modal==='rules')UI.rules(ctx,hits);
+    }
+    const focus=hits.find(h=>h.id===focused);
+    if(!focus)focused=null;
+    const hot=focus||(hover&&hitAt(hover));
+    if(hot){
+      ctx.strokeStyle=focus?'#fff5d6':'#ffe1aaaf';ctx.lineWidth=focus?2:1;
+      ctx.strokeRect(hot.x+.5,hot.y+.5,hot.w-1,hot.h-1);
+    }
+    requestAnimationFrame(frame);
+  }
+  if(watch)globalThis.inspectGame=()=>({
+    scene,modal,position:position(),turn:state.turn,season:state.season,order:state.order,
+    edges:state.edges.map(e=>({...e})),bag:[...state.bag],ripe:[...state.fruit],visited:[...state.visited],
+    pressure:Sim.pressure(state),notice:state.notice,outcome:state.outcome,pruned:state.pruned,harvest:state.harvest,
+    player:{...state.player},hits:hits.map(h=>({...h}))
+  });
+  if(watch&&scene==='cover')globalThis.coverReport=()=>Art.coverMeasures(state.edges);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
